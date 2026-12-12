@@ -7,13 +7,7 @@ const CLAIM_PAGE_URL = process.env.CLAIM_PAGE_URL || "https://namdexvnd.github.i
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "*";
 
 const DEFAULT_DURATION_SEC = 8 * 3600; // Mặc định 8 giờ
-const DURATIONS_SEC = {
-  normal: DEFAULT_DURATION_SEC,
-  day: DEFAULT_DURATION_SEC,
-  week: DEFAULT_DURATION_SEC,
-  month: DEFAULT_DURATION_SEC,
-  vip: DEFAULT_DURATION_SEC,
-};
+const MAX_HOURS = 24 * 365; // Giới hạn an toàn: 1 năm
 
 // Giới hạn tối đa 3 request trong 1 giờ (3600 giây) cho mỗi IP
 const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000; // 1 giờ
@@ -96,6 +90,18 @@ function buildDbUrl(path) {
   return `${DB_URL}/${path}.json${query}`;
 }
 
+// Đọc thời hạn do admin đặt trên web (mục Customize → Firebase config/createKey).
+// Không có / lỗi → mặc định 8 giờ.
+async function getDurationSec() {
+  try {
+    const r = await fetch(buildDbUrl("config/createKey"), { signal: AbortSignal.timeout(6000) });
+    const cfg = await r.json();
+    const h = Number(cfg && cfg.hours);
+    if (h > 0 && h <= MAX_HOURS) return Math.round(h * 3600);
+  } catch (e) {}
+  return DEFAULT_DURATION_SEC;
+}
+
 async function shortenWithLink4M(targetUrl) {
   if (!LINK4M_TOKEN) {
     return { shortenedUrl: targetUrl, shortened: false };
@@ -149,8 +155,8 @@ export default async function handler(req, res) {
   try {
     const body =
       typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
-    const type = "normal";
-    const durationSec = DURATIONS_SEC[type] ?? DEFAULT_DURATION_SEC;
+    const type = "custom"; // loại Customize, hiện trong Quản lý Key
+    const durationSec = await getDurationSec();
     const key = makeKey(body.suffix || "");
     const keyId = key.replace(/[^a-zA-Z0-9_]/g, "_");
     const nowSec = Math.floor(Date.now() / 1000);
@@ -164,7 +170,7 @@ export default async function handler(req, res) {
       return res.status(409).json({ ok: false, error: "Key đã tồn tại" });
     }
 
-    // 2. Tạo key rỗng chủ trên Firebase (mặc định 8h)
+    // 2. Tạo key rỗng chủ trên Firebase (hạn theo cấu hình Customize)
     const payload = {
       key,
       userId: "",
